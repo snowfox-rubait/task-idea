@@ -6,6 +6,7 @@ Run: python3 -m unittest discover -s tests -v
 
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -13,7 +14,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from datetime import datetime, timezone
+from unittest.mock import patch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 loader = importlib.machinery.SourceFileLoader("tq", os.path.join(ROOT, "tq"))
@@ -141,6 +144,59 @@ class TestHierarchy(unittest.TestCase):
                     else:
                         with self.assertRaises(tq.TqError):
                             tq.validate_parent(child, parent)
+
+
+class TestDoctor(unittest.TestCase):
+    def doctor(self, tasks):
+        version = subprocess.CompletedProcess([], 0, stdout="3.6.0\n")
+        with (patch.object(tq.subprocess, "run", return_value=version),
+              patch.object(tq, "export_tasks", return_value=tasks),
+              patch.dict(os.environ, TQ_TIME_LOG=os.devnull),
+              redirect_stdout(io.StringIO()) as output):
+            code = tq.cmd_doctor(None)
+        return code, output.getvalue()
+
+    def test_clean_hierarchy(self):
+        code, out = self.doctor([mk("i", "Idea", "idea"),
+                                 mk("p", "Project", "proj", parent="i"),
+                                 mk("t", "Task", parent="p", start="20261217T110000Z")])
+        self.assertEqual(code, 0, out)
+        self.assertIn("no hierarchy problems found", out)
+        self.assertNotIn("problems:", out)
+
+    def test_missing_parent(self):
+        code, out = self.doctor([mk("t", "Draft", parent="missing")])
+        self.assertEqual(code, 1, out)
+        self.assertIn("orphan: 'Draft' parentuuid missing not found", out)
+
+    def test_invalid_parent_kind(self):
+        code, out = self.doctor([mk("p", "Draft", "proj"),
+                                 mk("q", "Review", "proj", parent="p")])
+        self.assertEqual(code, 1, out)
+        self.assertIn("a proj cannot sit under a proj ('Draft')", out)
+
+    def test_parent_cycle(self):
+        code, out = self.doctor([mk("a", "First", parent="b"),
+                                 mk("b", "Second", parent="a")])
+        self.assertEqual(code, 1, out)
+        self.assertIn("parent cycle detected at a ('First')", out)
+        self.assertIn("parent cycle detected at b ('Second')", out)
+
+    def test_only_pending_tasks_count_as_active(self):
+        start = "20261217T110000Z"
+        code, out = self.doctor([mk("a", "First", start=start),
+                                 mk("b", "Second", start=start),
+                                 mk("c", "Done", status="completed", start=start)])
+        self.assertEqual(code, 1, out)
+        self.assertIn("2 tasks active at once (single-active violated)", out)
+
+    def test_identical_problems_are_reported_once(self):
+        code, out = self.doctor([mk("a", "Draft", parent="gone"),
+                                 mk("b", "Draft", parent="gone"),
+                                 mk("c", "Review", parent="gone")])
+        self.assertEqual(code, 1, out)
+        self.assertEqual(out.count("orphan: 'Draft' parentuuid gone not found"), 1)
+        self.assertEqual(out.count("orphan: 'Review' parentuuid gone not found"), 1)
 
 
 class TestHookStdin(unittest.TestCase):
