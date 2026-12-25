@@ -224,7 +224,9 @@ def describe(task, by_uuid):
     if task.get("priority"):
         meta.append(f"priority {task['priority']}")
     if task.get("due"):
-        meta.append(f"due {parse_tw_date(task['due']).date().isoformat()}")
+        due = parse_tw_date(task["due"])
+        if due:
+            meta.append(f"due {due.date().isoformat()}")
     if task.get("estimate"):
         meta.append(f"estimate {task['estimate']}m")
     if task.get("start"):

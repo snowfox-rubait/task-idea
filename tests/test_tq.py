@@ -36,6 +36,70 @@ def mk(uuid, desc, kind="task", status="pending", parent=None, **kw):
     return t
 
 
+class TestDescribe(unittest.TestCase):
+    def test_chain_order_and_own_purpose_wins(self):
+        idea = mk("i1", "Big idea", kind="idea", purpose="idea purpose")
+        proj = mk("p1", "Ship v1", kind="proj", parent="i1", purpose="proj purpose")
+        task = mk("t1", "Write docs", kind="task", parent="p1", purpose="task purpose")
+        by_uuid = tq.index([idea, proj, task])
+        self.assertEqual(
+            tq.describe(task, by_uuid),
+            "task: Write docs <- project: Ship v1 <- idea: Big idea\n  purpose: task purpose",
+        )
+
+    def test_nearest_ancestor_purpose_wins_with_attribution(self):
+        idea = mk("i1", "Big idea", kind="idea", purpose="idea purpose")
+        proj = mk("p1", "Ship v1", kind="proj", parent="i1", purpose="proj purpose")
+        task = mk("t1", "Write docs", kind="task", parent="p1")
+        by_uuid = tq.index([idea, proj, task])
+        self.assertEqual(
+            tq.describe(task, by_uuid),
+            "task: Write docs <- project: Ship v1 <- idea: Big idea\n"
+            "  purpose: proj purpose (from proj)",
+        )
+        proj_no_purpose = mk("p1", "Ship v1", kind="proj", parent="i1")
+        by_uuid_idea = tq.index([idea, proj_no_purpose, task])
+        self.assertEqual(
+            tq.describe(task, by_uuid_idea),
+            "task: Write docs <- project: Ship v1 <- idea: Big idea\n"
+            "  purpose: idea purpose (from idea)",
+        )
+
+    def test_no_purpose_anywhere(self):
+        idea = mk("i1", "Big idea", kind="idea")
+        task = mk("t1", "Sketch", kind="task", parent="i1")
+        by_uuid = tq.index([idea, task])
+        self.assertEqual(tq.describe(task, by_uuid), "task: Sketch <- idea: Big idea")
+
+    def test_meta_line_combinations(self):
+        task = mk(
+            "t1",
+            "Release",
+            priority="H",
+            due="20261231T000000Z",
+            estimate=45,
+            start="20261217T100000Z",
+        )
+        self.assertEqual(
+            tq.describe(task, tq.index([task])),
+            "task: Release\n  priority H, due 2026-12-31, estimate 45m, ACTIVE",
+        )
+        partial = mk("t2", "Draft", priority="M", estimate=15)
+        self.assertEqual(
+            tq.describe(partial, tq.index([partial])),
+            "task: Draft\n  priority M, estimate 15m",
+        )
+
+    def test_unparseable_due_omits_due_fragment_without_crashing(self):
+        task = mk("t1", "Check due", priority="L", due="not-a-date", estimate=10)
+        self.assertEqual(
+            tq.describe(task, tq.index([task])),
+            "task: Check due\n  priority L, estimate 10m",
+        )
+        only_bad_due = mk("t2", "Only bad due", due="garbage")
+        self.assertEqual(tq.describe(only_bad_due, tq.index([only_bad_due])), "task: Only bad due")
+
+
 class TestResolveSelector(unittest.TestCase):
     def test_exact_uuid_can_select_a_completed_task(self):
         done = mk("3b416ebb-1b1b-478a-b86a-02c34d266495", "Send invoice", status="completed")
