@@ -90,6 +90,8 @@ session, sample or real data with anything private cropped out):
 
 ## Documentation
 
+- [docs/MANUAL.md](docs/MANUAL.md) — full user manual: model, panel,
+  capture grammar, every command, workflows, troubleshooting.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — the idea, why no new
   task engine was built, data model, components, limits, performance.
 - [docs/SETUP.md](docs/SETUP.md) — reproduce the working system from
@@ -109,7 +111,7 @@ tq                              single-file Python CLI (stdlib only)
 hooks/on-modify.tq-time-log     Taskwarrior hook -> JSONL time log
 plugin/rubait.task/             Omarchy bar widget + capture panel (QML)
 tests/test_tq.py                unit + integration tests
-docs/                           architecture, setup, history, handover
+docs/                           manual, architecture, setup, history, handover
 ```
 
 ## Design
