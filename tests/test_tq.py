@@ -524,7 +524,7 @@ class TestIntegration(unittest.TestCase):
              ("task", "first task")])
         self.assertEqual(first["ancestry"][0]["purpose"], "why it matters")
 
-        self.assertEqual(len(json.loads(self.ok("next", "--json").stdout)), 1)
+        self.assertEqual(len(json.loads(self.ok("next", "--json").stdout)["next"]), 1)
         r = self.ok("next", "--limit", "3")
         self.assertEqual(r.stdout.count("task: "), 3)
 
