@@ -211,6 +211,14 @@ class TestHierarchy(unittest.TestCase):
                             tq.validate_parent(child, parent)
 
 
+class TestExecutableBits(unittest.TestCase):
+    def test_tq_and_hook_are_executable(self):
+        # Connector snapshot pushes strip file modes (2026-12-27);
+        # this fails CI if the bits are lost again.
+        for rel in ("tq", os.path.join("hooks", "on-modify.tq-time-log")):
+            self.assertTrue(os.access(os.path.join(ROOT, rel), os.X_OK), rel)
+
+
 class TestDescribeDueLocalDate(unittest.TestCase):
     def test_due_uses_local_date(self):
         # 2027-01-05T00:00 in Dhaka (UTC+6) is stored as
@@ -730,6 +738,33 @@ class TestIntegration(unittest.TestCase):
         self.assertEqual(len(stops), 1)
         self.assertEqual(stops[0]["reason"], "deleted")
 
+
+    def test_delete_series_removes_template_and_instances(self):
+        self.ok("add", "t:", "weekly", "report", "due:tomorrow", "recur:weekly")
+        # export() keys by description, collapsing template+instance;
+        # read the raw list for series assertions.
+        def series(desc):
+            r = subprocess.run([TASK_BIN, "export"], capture_output=True,
+                               text=True, env=self.env, cwd=self.dir)
+            return [t for t in json.loads(r.stdout)
+                    if t["description"] == desc]
+        self.assertTrue(any(t.get("status") == "recurring"
+                            for t in series("weekly report")))
+        # Plain delete removes one instance, template survives.
+        self.ok("delete", "weekly report")
+        self.assertTrue(any(t.get("status") == "recurring"
+                            for t in series("weekly report")))
+        # --series on a fresh series removes template + instances.
+        self.ok("add", "t:", "daily", "standup", "due:tomorrow", "recur:daily")
+        self.ok("delete", "daily standup", "--series")
+        remaining = [t for t in series("daily standup")
+                     if t.get("status") in ("pending", "recurring")]
+        self.assertEqual(remaining, [])
+        # --series on a non-recurring task is an error, not a delete.
+        self.ok("add", "t:", "one", "off")
+        r = self.tq_run("delete", "one off", "--series")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(self.export()["one off"]["status"], "pending")
 
 if __name__ == "__main__":
     unittest.main()

@@ -656,8 +656,20 @@ def cmd_promote(args):
 def cmd_delete(args):
     tasks = export_tasks()
     target = resolve_selector(tasks, args.selector)
-    kids = [c for c in children_map(tasks).get(target["uuid"], [])
-            if c.get("status") == "pending"]
+    roots = [target]
+    if getattr(args, "series", False):
+        # Recurring series: template (status recurring) plus every
+        # instance (core `parent` = template uuid). Plain delete of
+        # an instance leaves the template spawning more; --series
+        # removes the whole series.
+        template_uuid = target.get("parent") or target["uuid"]
+        roots = [t for t in tasks
+                 if t["uuid"] == template_uuid or t.get("parent") == template_uuid]
+        if len(roots) == 1 and roots[0].get("status") != "recurring":
+            raise TqError(f"{target['description']!r} is not part of a recurring series")
+    kids = [c for root in roots
+            for c in children_map(tasks).get(root["uuid"], [])
+            if c.get("status") == "pending" and c not in roots]
     if kids and not args.cascade:
         names = "; ".join(c["description"] for c in kids[:5])
         raise TqError(
@@ -666,7 +678,7 @@ def cmd_delete(args):
         )
     # Delete descendants first so no orphan is ever left behind.
     order = []
-    stack = [target]
+    stack = list(roots)
     seen = set()
     while stack:
         node = stack.pop()
@@ -676,10 +688,11 @@ def cmd_delete(args):
         order.append(node)
         stack.extend(children_map(tasks).get(node["uuid"], []))
     for node in reversed(order):
-        if node.get("status") == "pending":
+        if node.get("status") in ("pending", "recurring"):
             run_task([node["uuid"], "delete"])
+    extra = len(order) - 1
     print(f"deleted: {target['description']}"
-          + (f" (+{len(order) - 1} descendant(s))" if len(order) > 1 else ""))
+          + (f" (+{extra} series/descendant node(s))" if extra else ""))
     return 0
 
 
@@ -794,6 +807,8 @@ def main(argv=None):
     de = sub.add_parser("delete", help="delete a node (refuses open children unless --cascade)")
     de.add_argument("selector")
     de.add_argument("--cascade", action="store_true")
+    de.add_argument("--series", action="store_true",
+                    help="delete the whole recurring series (template + instances)")
     de.set_defaults(fn=cmd_delete)
 
     st = sub.add_parser("stop", help="stop a task (default: the active one)")
