@@ -505,13 +505,15 @@ class TestIntegration(unittest.TestCase):
         self.ok("add", "t:", "plain", "task", "--parent", "the project")
 
         r = self.ok("next", "--json", "--limit", "2")
-        shown = json.loads(r.stdout)
+        shown = json.loads(r.stdout)["next"]
         self.assertEqual([t["description"] for t in shown],
                          ["first task", "medium task"])
         first = shown[0]
         self.assertEqual(set(first), {
             "uuid", "short_id", "id", "kind", "description", "purpose", "priority",
-            "due", "estimate_min", "active", "elapsed_sec", "ancestry"})
+            "due", "estimate_min", "active", "elapsed_sec", "ancestry",
+            "status", "parent_uuid", "tags", "depends", "recur",
+            "blocked", "inherited_purpose"})
         self.assertEqual(first["kind"], "task")
         self.assertEqual(first["priority"], "H")
         self.assertFalse(first["active"])
@@ -773,6 +775,40 @@ class TestIntegration(unittest.TestCase):
         r = self.tq_run("delete", "one off", "--series")
         self.assertNotEqual(r.returncode, 0)
         self.assertEqual(self.export()["one off"]["status"], "pending")
+
+    def test_json_agent_interface(self):
+        # add --json returns the created node with stable ids.
+        r = self.ok("add", "agent idea", "--json")
+        created = json.loads(r.stdout)["created"]
+        self.assertEqual(created["kind"], "idea")
+        self.assertEqual(len(created["short_id"]), 6)
+        # tree --json nests children.
+        self.ok("add", f"p@{created['short_id']}:", "agent project", "--json")
+        tree = json.loads(self.ok("tree", "--json").stdout)
+        root = [n for n in tree["roots"]
+                if n["description"] == "agent idea"][0]
+        self.assertEqual(root["children"][0]["description"], "agent project")
+        self.assertEqual(root["children"][0]["parent_uuid"], created["uuid"])
+        # next/doctor/commands --json envelopes.
+        self.ok("add", "t:", "agent task", "--json")
+        nxt = json.loads(self.ok("next", "--json").stdout)
+        self.assertTrue(nxt["ok"])
+        self.assertEqual(nxt["next"][0]["description"], "agent task")
+        doc = json.loads(self.ok("doctor", "--json").stdout)
+        self.assertTrue(doc["ok"], doc)
+        cmds = json.loads(self.ok("commands", "--json").stdout)
+        self.assertIn("add", [c["name"] for c in cmds["commands"]])
+        # start/done/delete --json; errors are JSON on stderr, exit 1.
+        started = json.loads(self.ok("start", "agent task", "--json").stdout)
+        self.assertTrue(started["node"]["active"])
+        done = json.loads(self.ok("done", "agent task", "--json").stdout)
+        self.assertEqual(done["node"]["status"], "completed")
+        err = self.tq_run("delete", "no such node xyz", "--json")
+        self.assertEqual(err.returncode, 1)
+        self.assertFalse(json.loads(err.stderr)["ok"])
+        deleted = json.loads(self.ok(
+            "delete", created["short_id"], "--cascade", "--json").stdout)
+        self.assertEqual(deleted["count"], 2)
 
 if __name__ == "__main__":
     unittest.main()

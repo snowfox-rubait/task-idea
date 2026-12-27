@@ -243,6 +243,14 @@ def short_id(task):
     return (task.get("uuid") or "")[:6]
 
 
+def emit(obj):
+    print(json.dumps(obj, indent=2))
+
+
+def want_json(args):
+    return bool(getattr(args, "json", False)) or os.environ.get("TQ_JSON") == "1"
+
+
 def resolve_selector(tasks, selector, statuses=("pending",)):
     """Selector: full uuid, unique uuid prefix (4+ hex chars, the
     short id), numeric id, or unique case-insensitive substring of
@@ -294,6 +302,7 @@ def cmd_add(args):
     # tq options may appear anywhere among the capture words, so they are
     # extracted manually; argparse cannot interleave them with free text.
     kind = parent_sel = purpose = estimate = None
+    json_out = os.environ.get("TQ_JSON") == "1"
     raw = list(args.words)
     # Capture overlay passes the whole line as one argument (plus
     # --parent when a context is set); split it shell-style so
@@ -332,7 +341,10 @@ def cmd_add(args):
     i = 0
     while i < len(raw):
         w = raw[i]
-        if w in ("--kind", "--parent", "--purpose", "--estimate"):
+        if w == "--json":
+            json_out = True
+            i += 1
+        elif w in ("--kind", "--parent", "--purpose", "--estimate"):
             if i + 1 >= len(raw):
                 raise TqError(f"{w} needs a value")
             val = raw[i + 1]
@@ -439,7 +451,11 @@ def cmd_add(args):
     # Recurring adds create a template + instance; prefer the pending one.
     created.sort(key=lambda t: t.get("status") != "pending")
     new = created[0]
-    print(describe(new, index(after)))
+    if json_out:
+        emit({"ok": True, "action": "add",
+              "created": task_summary(new, index(after))})
+    else:
+        print(describe(new, index(after)))
     return 0
 
 
@@ -447,12 +463,16 @@ def cmd_next(args):
     tasks = export_tasks()
     cands = next_candidates(tasks)
     if not cands:
-        print("nothing next: no unblocked pending task")
+        if want_json(args):
+            emit({"ok": True, "next": []})
+        else:
+            print("nothing next: no unblocked pending task")
         return 0
     by_uuid = index(tasks)
     shown = cands[: args.limit]
-    if args.json:
-        print(json.dumps([task_summary(t, by_uuid) for t in shown], indent=2))
+    if want_json(args):
+        emit({"ok": True,
+              "next": [task_summary(t, by_uuid) for t in shown]})
     else:
         for t in shown:
             print(describe(t, by_uuid))
@@ -474,6 +494,15 @@ def task_summary(t, by_uuid, now=None):
         "estimate_min": t.get("estimate"),
         "active": bool(start),
         "elapsed_sec": int((now - start).total_seconds()) if start else None,
+        "status": t.get("status"),
+        "parent_uuid": t.get("parentuuid"),
+        "tags": t.get("tags") or [],
+        "depends": t.get("depends") or [],
+        "recur": t.get("recur"),
+        "blocked": is_blocked(t, by_uuid),
+        "inherited_purpose": next(
+            (a.get("purpose") for a in reversed(ancestry(t, by_uuid))
+             if a.get("purpose")), None),
         "ancestry": [
             {"uuid": a.get("uuid"), "kind": kind_of(a),
              "description": a.get("description"), "purpose": a.get("purpose")}
@@ -558,6 +587,19 @@ def cmd_tree(args):
             if c["uuid"] in visible_ids:
                 render(c, depth + 1, seen)
 
+    if want_json(args):
+        def node(t, seen):
+            row = task_summary(t, by_uuid)
+            row["children"] = [
+                node(c, seen | {t["uuid"]})
+                for c in sorted(kids.get(t["uuid"], []), key=sort_key)
+                if c["uuid"] in visible_ids and c["uuid"] not in seen
+            ]
+            return row
+        emit({"ok": True,
+              "roots": [node(r, set()) for r in sorted(roots, key=sort_key)],
+              "orphans": len(orphans)})
+        return 0
     for r in sorted(roots, key=sort_key):
         render(r, 0, set())
     if orphans:
@@ -581,12 +623,21 @@ def cmd_start(args):
         )
     # Single-active invariant, enforced here. Direct `task start` bypasses
     # this; documented v1 limit.
+    stopped = []
     for t in tasks:
         if t.get("start") and t["uuid"] != target["uuid"] and t.get("status") == "pending":
             run_task([t["uuid"], "stop"])
-            print(f"stopped: {t['description']}")
+            stopped.append(t)
+            if not want_json(args):
+                print(f"stopped: {t['description']}")
     run_task([target["uuid"], "start"])
-    print(describe(target, index(export_tasks())))
+    after = export_tasks()
+    if want_json(args):
+        emit({"ok": True, "action": "start",
+              "node": task_summary(index(after)[target["uuid"]], index(after)),
+              "stopped": [task_summary(t, index(after)) for t in stopped]})
+    else:
+        print(describe(target, index(after)))
     return 0
 
 
@@ -597,11 +648,20 @@ def cmd_stop(args):
     else:
         targets = [t for t in tasks if t.get("start") and t.get("status") == "pending"]
         if not targets:
-            print("nothing active")
+            if want_json(args):
+                emit({"ok": True, "action": "stop", "stopped": []})
+            else:
+                print("nothing active")
             return 0
     for t in targets:
         run_task([t["uuid"], "stop"])
-        print(f"stopped: {t['description']}")
+        if not want_json(args):
+            print(f"stopped: {t['description']}")
+    if want_json(args):
+        after = export_tasks()
+        emit({"ok": True, "action": "stop",
+              "stopped": [task_summary(index(after)[t["uuid"]], index(after))
+                          for t in targets]})
     return 0
 
 
@@ -617,9 +677,14 @@ def cmd_done(args):
             "Complete or delete them first."
         )
     run_task([target["uuid"], "done"])
-    print(f"done: {target['description']}")
     after = export_tasks()
     cands = next_candidates(after)
+    if want_json(args):
+        emit({"ok": True, "action": "done",
+              "node": task_summary(index(after)[target["uuid"]], index(after)),
+              "next": task_summary(cands[0], index(after)) if cands else None})
+        return 0
+    print(f"done: {target['description']}")
     if cands:
         print("next:")
         print(describe(cands[0], index(after)))
@@ -657,7 +722,11 @@ def cmd_promote(args):
     run_task(modify)
     after = export_tasks()
     promoted = index(after)[target["uuid"]]
-    print(describe(promoted, index(after)))
+    if want_json(args):
+        emit({"ok": True, "action": "promote",
+              "node": task_summary(promoted, index(after))})
+    else:
+        print(describe(promoted, index(after)))
     return 0
 
 
@@ -705,8 +774,13 @@ def cmd_delete(args):
         if node.get("status") in ("pending", "recurring"):
             run_task([node["uuid"], "delete"])
     extra = len(order) - 1
-    print(f"deleted: {target['description']}"
-          + (f" (+{extra} series/descendant node(s))" if extra else ""))
+    if want_json(args):
+        emit({"ok": True, "action": "delete",
+              "deleted": [task_summary(n, index(tasks)) for n in order],
+              "count": len(order)})
+    else:
+        print(f"deleted: {target['description']}"
+              + (f" (+{extra} series/descendant node(s))" if extra else ""))
     return 0
 
 
@@ -716,7 +790,6 @@ def cmd_doctor(args):
         version = r.stdout.strip() or "unknown version"
     except FileNotFoundError:
         raise TqError(f"task binary not found: {task_bin()!r}")
-    print(f"task binary: {task_bin()} ({version})")
     tasks = export_tasks()
     by_uuid = index(tasks)
     problems = []
@@ -736,15 +809,24 @@ def cmd_doctor(args):
     active = [t for t in tasks if t.get("start") and t.get("status") == "pending"]
     if len(active) > 1:
         problems.append(f"{len(active)} tasks active at once (single-active violated)")
-    print(f"tasks in export: {len(tasks)}, active: {len(active)}")
     log = os.environ.get(
         "TQ_TIME_LOG",
         os.path.expanduser("~/.local/share/task-idea/time_log.jsonl"),
     )
+    problems = sorted(set(problems))
+    if want_json(args):
+        emit({"ok": not problems, "task_binary": task_bin(),
+              "task_version": version, "tasks": len(tasks),
+              "active": len(active), "time_log": log,
+              "time_log_exists": os.path.exists(log),
+              "problems": problems})
+        return 1 if problems else 0
+    print(f"task binary: {task_bin()} ({version})")
+    print(f"tasks in export: {len(tasks)}, active: {len(active)}")
     print(f"time log: {log} ({'exists' if os.path.exists(log) else 'not created yet'})")
     if problems:
         print("problems:")
-        for p in sorted(set(problems)):
+        for p in problems:
             print(f"  - {p}")
         return 1
     print("no hierarchy problems found")
@@ -777,6 +859,49 @@ def cmd_init(args):
     return 0
 
 
+COMMANDS = [
+    ("add", "capture a node (plain=idea, p:/t:/i:, @id:, > subtask)",
+     "add <line> [--kind K] [--parent SEL] [--purpose TEXT] [--estimate MIN] [--json]",
+     ['tq add "big idea" --json', "tq add t@a1b2c3: first task due:tomorrow --json"]),
+    ("next", "highest-ranked unblocked task, with ancestry",
+     "next [--limit N] [--json]", ["tq next --json"]),
+    ("status", "active + next + inbox/projects/tasks + counts (JSON)",
+     "status", ["tq status"]),
+    ("tree", "bird's-eye hierarchy",
+     "tree [--all] [--json]", ["tq tree --json"]),
+    ("start", "start a task (stops any other active task)",
+     "start <selector> [--force] [--json]", ["tq start a1b2c3 --json"]),
+    ("stop", "stop a task (default: the active one)",
+     "stop [selector] [--json]", ["tq stop --json"]),
+    ("done", "complete a task, then show next",
+     "done <selector> [--json]", ["tq done a1b2c3 --json"]),
+    ("promote", "triage: idea -> project/task, project -> task",
+     "promote <selector> [--to proj|task] [--purpose TEXT] [--json]",
+     ["tq promote a1b2c3 --to task --json"]),
+    ("delete", "delete a node (refuses open children unless --cascade)",
+     "delete <selector> [--cascade] [--series] [--json]",
+     ["tq delete a1b2c3 --json", 'tq delete "weekly report" --series --json']),
+    ("doctor", "check binary, hierarchy integrity, time log",
+     "doctor [--json]", ["tq doctor --json"]),
+    ("init", "append tq UDA definitions to taskrc (with backup)",
+     "init [--taskrc PATH]", ["tq init"]),
+    ("commands", "list commands (machine-readable with --json)",
+     "commands [--json]", ["tq commands --json"]),
+]
+
+
+def cmd_commands(args):
+    if want_json(args):
+        emit({"ok": True, "commands": [
+            {"route": f"tq {name}", "name": name, "summary": summary,
+             "args": argstr, "examples": examples}
+            for name, summary, argstr, examples in COMMANDS]})
+    else:
+        for name, summary, argstr, _ in COMMANDS:
+            print(f"tq {argstr:<58} {summary}")
+    return 0
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="tq", description=__doc__.splitlines()[0])
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -799,6 +924,7 @@ def main(argv=None):
 
     t = sub.add_parser("tree", help="bird's-eye hierarchy")
     t.add_argument("--all", action="store_true", help="include done/deleted")
+    t.add_argument("--json", action="store_true")
     t.set_defaults(fn=cmd_tree)
 
     for name, fn, helptext in [
@@ -807,6 +933,7 @@ def main(argv=None):
     ]:
         sp = sub.add_parser(name, help=helptext)
         sp.add_argument("selector")
+        sp.add_argument("--json", action="store_true")
         if name == "start":
             sp.add_argument("--force", action="store_true",
                             help="start even if blocked by dependencies")
@@ -816,6 +943,7 @@ def main(argv=None):
     pr.add_argument("selector")
     pr.add_argument("--to", choices=["proj", "task"])
     pr.add_argument("--purpose")
+    pr.add_argument("--json", action="store_true")
     pr.set_defaults(fn=cmd_promote)
 
     de = sub.add_parser("delete", help="delete a node (refuses open children unless --cascade)")
@@ -823,24 +951,35 @@ def main(argv=None):
     de.add_argument("--cascade", action="store_true")
     de.add_argument("--series", action="store_true",
                     help="delete the whole recurring series (template + instances)")
+    de.add_argument("--json", action="store_true")
     de.set_defaults(fn=cmd_delete)
 
     st = sub.add_parser("stop", help="stop a task (default: the active one)")
     st.add_argument("selector", nargs="?")
+    st.add_argument("--json", action="store_true")
     st.set_defaults(fn=cmd_stop)
 
     d = sub.add_parser("doctor", help="check binary, hierarchy integrity, time log")
+    d.add_argument("--json", action="store_true")
     d.set_defaults(fn=cmd_doctor)
 
     i = sub.add_parser("init", help="append tq UDA definitions to taskrc (with backup)")
     i.add_argument("--taskrc")
     i.set_defaults(fn=cmd_init)
 
+    c = sub.add_parser("commands", help="list commands (machine-readable with --json)")
+    c.add_argument("--json", action="store_true")
+    c.set_defaults(fn=cmd_commands)
+
     args = p.parse_args(argv)
     try:
         return args.fn(args)
     except TqError as e:
-        print(f"tq: {e}", file=sys.stderr)
+        if getattr(args, "json", False) or "--json" in (argv or sys.argv[1:]) \
+                or os.environ.get("TQ_JSON") == "1":
+            print(json.dumps({"ok": False, "error": str(e)}), file=sys.stderr)
+        else:
+            print(f"tq: {e}", file=sys.stderr)
         return 1
 
 

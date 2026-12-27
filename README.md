@@ -13,8 +13,8 @@ runs on any Linux; the bar widget / capture panel is Omarchy-specific.
 
 **Status (2026-12-18):** working v1, live and installed on the owner's
 Omarchy PC. `Super+N` capture panel + bar widget, `tq` CLI, time-log
-hook; 50/50 tests passing with Taskwarrior integration enabled (31 unit +
-19 integration; unit-only runs skip the integration tests).
+hook; 51/51 tests passing with Taskwarrior integration enabled (31 unit +
+20 integration; unit-only runs skip the integration tests).
 Capture is confirmed in daily use; the panel also triages the inbox
 (promote idea -> project/task, delete, add task under a project). See [docs/HISTORY.md](docs/HISTORY.md) for
 verification detail.
@@ -186,7 +186,12 @@ tq delete "stale idea"  # refuses open children unless --cascade
 tq delete "weekly report" --series  # template + all instances
 tq status          # active + next + counts as JSON (bar widget feed)
 tq doctor          # hierarchy integrity check
+tq commands --json # machine-readable command list (AI agents)
 ```
+
+Every command accepts `--json` (or `TQ_JSON=1`): `{"ok": true, ...}`
+envelopes, created-node ids from `add`, JSON errors on stderr.
+See [docs/MANUAL.md](docs/MANUAL.md) section 10 and `AGENTS.md`.
 
 Selectors are a uuid, a numeric id, or a unique description substring.
 Capture grammar: plain text = idea, `p:` project, `t:` task, `i:` idea,

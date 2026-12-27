@@ -269,7 +269,41 @@ data. Don't put the live data directory in a sync folder.
   `task start`, bypassing `tq`. `tq doctor` reports it; `tq stop`
   the extra one.
 
-## 10. Known limits
+## 10. AI agents / scripting
+
+`tq` is agent-friendly: every command is non-interactive, exits
+non-zero on error, and speaks JSON.
+
+- **Discovery:** `tq commands --json` lists every command with
+  summary, argument shape, and examples (same convention as
+  `omarchy commands --json`). `tq <command> --help` also works.
+- **JSON output:** add `--json` to `add`, `next`, `tree`, `start`,
+  `stop`, `done`, `promote`, `delete`, `doctor` (`status` is always
+  JSON). Or set `TQ_JSON=1` for a whole session. Success envelopes
+  are `{"ok": true, ...}`; node objects carry `uuid`, `short_id`,
+  `kind`, `description`, `status`, `parent_uuid`, `purpose`,
+  `inherited_purpose`, `priority`, `due`, `estimate_min`, `tags`,
+  `depends`, `blocked`, `active`, and `ancestry`. `add --json`
+  returns the created node, so agents never parse human text or
+  guess ids. `tree --json` nests `children` under `roots`.
+- **JSON errors:** with `--json` (or `TQ_JSON=1`), failures print
+  `{"ok": false, "error": "..."}` to stderr and exit 1.
+- **Selectors:** prefer `short_id` or `uuid` from JSON output over
+  description substrings, which can be ambiguous.
+- **Safety:** `done`/`delete` refuse open children; `start` refuses
+  blocked tasks. Deleting is soft (Taskwarrior status), and
+  `task undo` reverses the last change.
+- Repo root `AGENTS.md` summarises this for coding agents.
+
+```bash
+tq commands --json
+id=$(tq add "t: write the report due:tomorrow" --json | jq -r .created.short_id)
+tq start "$id" --json
+tq done "$id" --json        # includes the next task
+tq next --json | jq .next[0]
+```
+
+## 11. Known limits
 
 - Single-active is enforced by `tq start`; raw `task start` bypasses
   it. Hooks can be bypassed with `rc.hooks=off`.
