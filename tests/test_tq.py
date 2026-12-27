@@ -604,6 +604,9 @@ class TestIntegration(unittest.TestCase):
         # Apostrophe and real quoting in the same line.
         self.ok("add", "don't stop --purpose \"two words\"")
         self.assertEqual(self.export()["don't stop"]["purpose"], "two words")
+        # Trailing possessive apostrophe plus single-quoted purpose.
+        self.ok("add", "dogs' bowl --purpose 'two words'")
+        self.assertEqual(self.export()["dogs' bowl"]["purpose"], "two words")
 
     def test_illegal_parent_rejected(self):
         self.tq_run("add", "t:", "lonely", "task")
