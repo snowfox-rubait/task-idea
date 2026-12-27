@@ -754,6 +754,14 @@ class TestIntegration(unittest.TestCase):
         self.ok("delete", "weekly report")
         self.assertTrue(any(t.get("status") == "recurring"
                             for t in series("weekly report")))
+        # Leftover template (instance plain-deleted above) is still
+        # reachable by name and by short id via --series.
+        template = [t for t in series("weekly report")
+                    if t.get("status") == "recurring"][0]
+        self.ok("delete", template["uuid"][:6], "--series")
+        self.assertEqual(
+            [t for t in series("weekly report")
+             if t.get("status") in ("pending", "recurring")], [])
         # --series on a fresh series removes template + instances.
         self.ok("add", "t:", "daily", "standup", "due:tomorrow", "recur:daily")
         self.ok("delete", "daily standup", "--series")

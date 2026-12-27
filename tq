@@ -243,10 +243,10 @@ def short_id(task):
     return (task.get("uuid") or "")[:6]
 
 
-def resolve_selector(tasks, selector):
+def resolve_selector(tasks, selector, statuses=("pending",)):
     """Selector: full uuid, unique uuid prefix (4+ hex chars, the
     short id), numeric id, or unique case-insensitive substring of
-    the description among pending tasks."""
+    the description among tasks with one of `statuses`."""
     by_uuid = index(tasks)
     if selector in by_uuid:
         return by_uuid[selector]
@@ -254,7 +254,7 @@ def resolve_selector(tasks, selector):
         prefix = selector.lower()
         matches = [t for t in tasks
                    if (t.get("uuid") or "").lower().startswith(prefix)
-                   and t.get("status") == "pending"]
+                   and t.get("status") in statuses]
         if len(matches) == 1:
             return matches[0]
         if len(matches) > 1:
@@ -262,16 +262,24 @@ def resolve_selector(tasks, selector):
             raise TqError(f"short id {selector!r} is ambiguous: {names}")
     if selector.isdigit():
         for t in tasks:
-            if t.get("id") == int(selector) and t.get("status") == "pending":
+            if t.get("id") == int(selector) and t.get("status") in statuses:
                 return t
         raise TqError(f"no pending task with id {selector}")
     matches = [
         t for t in tasks
-        if t.get("status") == "pending"
+        if t.get("status") in statuses
         and selector.lower() in (t.get("description") or "").lower()
     ]
     if len(matches) == 1:
         return matches[0]
+    if len(matches) > 1 and "recurring" in statuses:
+        # A series name matches template + instances; that is one
+        # series, not ambiguity. Return the template.
+        templates = [t for t in matches if t.get("status") == "recurring"]
+        if len(templates) == 1 and all(
+                t is templates[0] or t.get("parent") == templates[0]["uuid"]
+                for t in matches):
+            return templates[0]
     if not matches:
         raise TqError(f"no pending task matches {selector!r}")
     names = "; ".join(f"{t.get('id')}: {t['description']}" for t in matches[:8])
@@ -655,7 +663,13 @@ def cmd_promote(args):
 
 def cmd_delete(args):
     tasks = export_tasks()
-    target = resolve_selector(tasks, args.selector)
+    # --series also matches recurring templates, so a template left
+    # behind by a plain instance delete can still be cleaned up by
+    # name or short id.
+    target = resolve_selector(
+        tasks, args.selector,
+        statuses=("pending", "recurring") if getattr(args, "series", False)
+        else ("pending",))
     roots = [target]
     if getattr(args, "series", False):
         # Recurring series: template (status recurring) plus every
