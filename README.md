@@ -13,8 +13,8 @@ runs on any Linux; the bar widget / capture panel is Omarchy-specific.
 
 **Status (2026-12-18):** working v1, live and installed on the owner's
 Omarchy PC. `Super+N` capture panel + bar widget, `tq` CLI, time-log
-hook; 32/32 tests passing with Taskwarrior integration enabled (18 unit +
-14 integration; unit-only runs skip the integration tests).
+hook; 48/48 tests passing with Taskwarrior integration enabled (30 unit +
+18 integration; unit-only runs skip the integration tests).
 Capture is confirmed in daily use; the panel also triages the inbox
 (promote idea -> project/task, delete, add task under a project). See [docs/HISTORY.md](docs/HISTORY.md) for
 verification detail.

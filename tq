@@ -226,7 +226,7 @@ def describe(task, by_uuid):
     if task.get("due"):
         due = parse_tw_date(task["due"])
         if due:
-            meta.append(f"due {due.date().isoformat()}")
+            meta.append(f"due {due.astimezone().date().isoformat()}")
     if task.get("estimate"):
         meta.append(f"estimate {task['estimate']}m")
     if task.get("start"):
@@ -287,13 +287,16 @@ def cmd_add(args):
     # extracted manually; argparse cannot interleave them with free text.
     kind = parent_sel = purpose = estimate = None
     raw = list(args.words)
-    # Capture overlay passes the whole line as one argument; split it
-    # shell-style so --purpose "two words" works from the popup too.
-    if len(raw) == 1 and " " in raw[0]:
+    # Capture overlay passes the whole line as one argument (plus
+    # --parent when a context is set); split it shell-style so
+    # --purpose "two words" works from the popup too. A lone
+    # apostrophe (don't) is text, not quoting: fall back to a plain
+    # split instead of failing the capture.
+    if raw and " " in raw[0]:
         try:
-            raw = shlex.split(raw[0])
-        except ValueError as e:
-            raise TqError(f"could not parse capture line: {e}")
+            raw = shlex.split(raw[0]) + raw[1:]
+        except ValueError:
+            raw = raw[0].split() + raw[1:]
     words = []
     i = 0
     while i < len(raw):
@@ -374,24 +377,28 @@ def cmd_add(args):
         parent = resolve_selector(tasks, parent_sel)
     validate_parent(kind, parent)
 
-    title_words, passthrough = [], []
-    for w in words:
-        if w.startswith("+") or w.startswith(PASSTHROUGH_PREFIXES):
-            passthrough.append(w)
-        else:
-            title_words.append(w)
-    title = " ".join(title_words).strip()
+    # Taskwarrior tokens are only taken from the trailing run of
+    # words, so title text like "read about project: apollo" or
+    # "set wait:times in config" stays title. Tokens go before `--`
+    # and the title after it, so Taskwarrior cannot re-parse title
+    # words as attributes either.
+    passthrough = []
+    while words and (words[-1].startswith("+")
+                     or words[-1].startswith(PASSTHROUGH_PREFIXES)):
+        passthrough.insert(0, words.pop())
+    title = " ".join(words).strip()
     if not title:
         raise TqError("empty title")
 
     before = {t["uuid"] for t in tasks}
-    add_args = ["add", title, f"kind:{kind}"] + passthrough
+    add_args = ["add", f"kind:{kind}"] + passthrough
     if parent is not None:
         add_args.append(f"parentuuid:{parent['uuid']}")
     if purpose:
         add_args.append(f"purpose:{purpose}")
     if estimate:
         add_args.append(f"estimate:{estimate}")
+    add_args += ["--", title]
     run_task(add_args)
 
     after = export_tasks()
@@ -459,6 +466,8 @@ def cmd_status(args):
     for proj in projects:
         row = task_summary(proj, by_uuid, now)
         row["open_children"] = len(unfinished_children(proj, kids))
+        parent = by_uuid.get(proj.get("parentuuid") or "")
+        row["parent_kind"] = kind_of(parent) if parent else None
         project_rows.append(row)
     status = {
         "active": [task_summary(t, by_uuid, now) for t in active],
@@ -530,6 +539,15 @@ def cmd_start(args):
     target = resolve_selector(tasks, args.selector)
     if kind_of(target) != "task":
         raise TqError(f"only tasks can be started, not a {kind_of(target)}")
+    if not getattr(args, "force", False) and is_blocked(target, index(tasks)):
+        blockers = [index(tasks)[d]["description"]
+                    for d in target.get("depends") or []
+                    if d in index(tasks)
+                    and index(tasks)[d].get("status") in ("pending", "recurring")]
+        raise TqError(
+            f"{target['description']!r} is blocked by: {'; '.join(blockers)}. "
+            "Use --force to start anyway."
+        )
     # Single-active invariant, enforced here. Direct `task start` bypasses
     # this; documented v1 limit.
     for t in tasks:
@@ -559,6 +577,14 @@ def cmd_stop(args):
 def cmd_done(args):
     tasks = export_tasks()
     target = resolve_selector(tasks, args.selector)
+    kids = [c for c in children_map(tasks).get(target["uuid"], [])
+            if c.get("status") == "pending"]
+    if kids:
+        names = "; ".join(c["description"] for c in kids[:5])
+        raise TqError(
+            f"{target['description']!r} has {len(kids)} open child(ren): {names}. "
+            "Complete or delete them first."
+        )
     run_task([target["uuid"], "done"])
     print(f"done: {target['description']}")
     after = export_tasks()
@@ -731,6 +757,9 @@ def main(argv=None):
     ]:
         sp = sub.add_parser(name, help=helptext)
         sp.add_argument("selector")
+        if name == "start":
+            sp.add_argument("--force", action="store_true",
+                            help="start even if blocked by dependencies")
         sp.set_defaults(fn=fn)
 
     pr = sub.add_parser("promote", help="triage: idea -> project/task, project -> task")

@@ -65,8 +65,8 @@ def main():
     try:
         old_start, new_start = old.get("start"), new.get("start")
         now = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        if old_start and old.get("status") == "pending" and new.get("status") == "completed":
-            # Done while active; Taskwarrior may keep the start stamp.
+        if old_start and old.get("status") == "pending" and new.get("status") in ("completed", "deleted"):
+            # Done/deleted while active; Taskwarrior may keep the start stamp.
             started, ended = parse(old_start), parse(now)
             append({
                 "event": "stop", "uuid": new.get("uuid"),
@@ -74,7 +74,7 @@ def main():
                 "started": old_start, "ts": now,
                 "duration_sec": int((ended - started).total_seconds())
                 if started and ended else None,
-                "reason": "done",
+                "reason": "done" if new.get("status") == "completed" else "deleted",
             })
         elif not old_start and new_start:
             append({
@@ -89,7 +89,8 @@ def main():
                 "started": old_start, "ts": now,
                 "duration_sec": int((ended - started).total_seconds())
                 if started and ended else None,
-                "reason": "done" if new.get("status") == "completed" else "stop",
+                "reason": {"completed": "done", "deleted": "deleted"}.get(
+                    new.get("status"), "stop"),
             })
     except Exception:
         pass  # never block the task operation on logging
