@@ -583,7 +583,8 @@ class TestIntegration(unittest.TestCase):
         self.assertIn("priority M, due 2027-01-15, estimate 30m", r.stdout)
         t = self.export()["errand"]
         self.assertEqual(t["description"], "errand")
-        self.assertTrue(t["due"].startswith("20270115"), t["due"])
+        due_local = tq.parse_tw_date(t["due"]).astimezone().date().isoformat()
+        self.assertEqual(due_local, "2027-01-15")
         self.assertEqual(t["tags"], ["home"])
         self.assertEqual(t["priority"], "M")
         self.assertEqual(t["estimate"], 30)
@@ -600,6 +601,9 @@ class TestIntegration(unittest.TestCase):
         # A lone apostrophe is text, not quoting (review 2026-12-27 #1).
         self.ok("add", "don't forget milk")
         self.assertIn("don't forget milk", self.export())
+        # Apostrophe and real quoting in the same line.
+        self.ok("add", "don't stop --purpose \"two words\"")
+        self.assertEqual(self.export()["don't stop"]["purpose"], "two words")
 
     def test_illegal_parent_rejected(self):
         self.tq_run("add", "t:", "lonely", "task")
@@ -686,7 +690,8 @@ class TestIntegration(unittest.TestCase):
         self.ok("add", "t: ship it due:2027-01-15 priority:H +home",
                 "--parent", proj)
         t = self.export()["ship it"]
-        self.assertTrue(t["due"].startswith("20270115"), t["due"])
+        due_local = tq.parse_tw_date(t["due"]).astimezone().date().isoformat()
+        self.assertEqual(due_local, "2027-01-15")
         self.assertEqual(t["priority"], "H")
         self.assertEqual(t["tags"], ["home"])
         self.ok("add", "read about project: apollo")

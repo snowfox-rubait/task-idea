@@ -207,7 +207,9 @@ tq add t@a1b2c3: nope        # rejected: task cannot sit under idea
 In the panel, the `+` button on any idea/project/task row sets it as
 the capture parent (default kind: idea -> project, else task). Taskwarrior tokens (`due:`, `wait:`,
 `scheduled:`, `recur:`, `priority:`, `project:`, `depends:`, `+tag`)
-pass through untouched.
+pass through untouched, but must come last, after the title:
+`t: pay rent due:tomorrow +home` works, `t: due:tomorrow pay rent`
+keeps `due:tomorrow` as title text.
 
 ### The `next` rule
 
