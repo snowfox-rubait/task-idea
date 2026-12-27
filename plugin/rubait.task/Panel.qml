@@ -104,7 +104,7 @@ Panel {
     var line = f.text.trim()
     if (!line) { root.close(); return }
     if (root.captureParentUuid) {
-      if (!/^(p:|t:|i:|>)\s/.test(line) && line !== "p:" && line !== "t:"
+      if (!/^[pti]:/.test(line) && line.charAt(0) !== ">"
           && !/^[pti]@/.test(line) && line.charAt(0) !== "@")
         line = (root.captureParentKind === "idea" ? "p: " : "t: ") + line
       runTq(["add", line, "--parent", root.captureParentUuid], false)
@@ -343,6 +343,7 @@ Panel {
 
               Button {
                 text: "→ " + strings.t("task")
+                visible: modelData.parent_kind !== "idea"
                 bordered: true
                 enabled: !root.busy
                 onClicked: root.runTq(["promote", modelData.uuid, "--to", "task"], false)

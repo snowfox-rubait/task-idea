@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stdout
 from datetime import datetime, timezone
@@ -208,6 +209,27 @@ class TestHierarchy(unittest.TestCase):
                     else:
                         with self.assertRaises(tq.TqError):
                             tq.validate_parent(child, parent)
+
+
+class TestDescribeDueLocalDate(unittest.TestCase):
+    def test_due_uses_local_date(self):
+        # 2027-01-05T00:00 in Dhaka (UTC+6) is stored as
+        # 2027-01-04T18:00Z; describe must show the 5th there.
+        if not hasattr(time, "tzset"):
+            self.skipTest("tzset unavailable")
+        old = os.environ.get("TZ")
+        os.environ["TZ"] = "Asia/Dhaka"
+        time.tzset()
+        try:
+            task = mk("t", "dated", due="20270104T180000Z")
+            out = tq.describe(task, {"t": task})
+            self.assertIn("due 2027-01-05", out)
+        finally:
+            if old is None:
+                os.environ.pop("TZ", None)
+            else:
+                os.environ["TZ"] = old
+            time.tzset()
 
 
 class TestDoctor(unittest.TestCase):
@@ -575,9 +597,9 @@ class TestIntegration(unittest.TestCase):
         self.assertEqual(t["purpose"], "two words")
         self.assertEqual(t["parentuuid"], self.export()["the project"]["uuid"])
 
-        r = self.tq_run("add", 't: broken "quote')
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("could not parse capture line", r.stderr)
+        # A lone apostrophe is text, not quoting (review 2026-12-27 #1).
+        self.ok("add", "don't forget milk")
+        self.assertIn("don't forget milk", self.export())
 
     def test_illegal_parent_rejected(self):
         self.tq_run("add", "t:", "lonely", "task")
@@ -655,6 +677,51 @@ class TestIntegration(unittest.TestCase):
         # idea must fail because it has a project child
         r = self.tq_run("promote", sid)
         self.assertNotEqual(r.returncode, 0)
+
+    def test_panel_parent_line_tokens(self):
+        # Panel passes one line plus --parent; trailing tokens must
+        # still parse (review #3), title colon-words stay title (#4).
+        self.make_hierarchy()
+        proj = self.export()["the project"]["uuid"]
+        self.ok("add", "t: ship it due:2027-01-15 priority:H +home",
+                "--parent", proj)
+        t = self.export()["ship it"]
+        self.assertTrue(t["due"].startswith("20270115"), t["due"])
+        self.assertEqual(t["priority"], "H")
+        self.assertEqual(t["tags"], ["home"])
+        self.ok("add", "read about project: apollo")
+        self.assertIn("read about project: apollo", self.export())
+        self.ok("add", "set wait:times in config")
+        self.assertIn("set wait:times in config", self.export())
+
+    def test_done_refuses_open_children(self):
+        self.make_hierarchy()
+        r = self.tq_run("done", "the project")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("open child", r.stderr)
+        self.ok("done", "first task")
+        self.ok("done", "the project")
+
+    def test_start_blocked_refused_unless_force(self):
+        self.make_hierarchy()
+        first_id = self.export()["first task"]["id"]
+        self.ok("add", "t:", "blocked", "job", "--parent", "the project",
+                f"depends:{first_id}")
+        r = self.tq_run("start", "blocked job")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("blocked by: first task", r.stderr)
+        self.ok("start", "blocked job", "--force")
+
+    def test_delete_while_active_closes_time_log(self):
+        self.make_hierarchy()
+        self.ok("start", "first task")
+        self.ok("delete", "first task")
+        with open(self.log) as f:
+            events = [json.loads(line) for line in f if line.strip()]
+        stops = [e for e in events if e["event"] == "stop"]
+        self.assertEqual(len(stops), 1)
+        self.assertEqual(stops[0]["reason"], "deleted")
+
 
 if __name__ == "__main__":
     unittest.main()
