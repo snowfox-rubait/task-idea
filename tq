@@ -295,9 +295,27 @@ def cmd_add(args):
     if raw and " " in raw[0]:
         # Protect apostrophes attached to a word (don't, dogs') so
         # shlex does not treat them as opening quotes, while real
-        # quoting (--purpose "two words", 'two words') still parses:
-        # an opening quote is preceded by space or =, not a letter.
-        protected = re.sub(r"(?<=[A-Za-z])'(?=[A-Za-z]|\s|$)", "\x01", raw[0])
+        # quoting (--purpose "two words", 'two words') still parses.
+        # Scan with quote state: an apostrophe after a letter outside
+        # single quotes is text; a quote after space or = opens.
+        chars, in_single, in_double = [], False, False
+        for i, ch in enumerate(raw[0]):
+            if ch == "'" and not in_double:
+                prev = raw[0][i - 1] if i else ""
+                if in_single:
+                    in_single = False
+                    chars.append(ch)
+                elif prev.isalpha():
+                    chars.append("\x01")
+                else:
+                    in_single = True
+                    chars.append(ch)
+            elif ch == '"' and not in_single:
+                in_double = not in_double
+                chars.append(ch)
+            else:
+                chars.append(ch)
+        protected = "".join(chars)
         try:
             raw = [w.replace("\x01", "'") for w in shlex.split(protected)] + raw[1:]
         except ValueError:
