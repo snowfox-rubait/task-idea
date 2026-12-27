@@ -293,10 +293,11 @@ def cmd_add(args):
     # apostrophe (don't) is text, not quoting: fall back to a plain
     # split instead of failing the capture.
     if raw and " " in raw[0]:
-        # Protect apostrophes between letters (don't) so shlex does
-        # not treat them as opening quotes, while real quoting
-        # (--purpose "two words") still parses.
-        protected = re.sub(r"(?<=[A-Za-z])'(?=[A-Za-z])", "\x01", raw[0])
+        # Protect apostrophes attached to a word (don't, dogs') so
+        # shlex does not treat them as opening quotes, while real
+        # quoting (--purpose "two words", 'two words') still parses:
+        # an opening quote is preceded by space or =, not a letter.
+        protected = re.sub(r"(?<=[A-Za-z])'(?=[A-Za-z]|\s|$)", "\x01", raw[0])
         try:
             raw = [w.replace("\x01", "'") for w in shlex.split(protected)] + raw[1:]
         except ValueError:
